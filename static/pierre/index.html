@@ -8,7 +8,9 @@
 <meta name="theme-color" content="#05010a">
 <meta property="og:title" content="PIERRE // SILVESTER 2027">
 <meta property="og:description" content="A birthday visualizer. Realtime 3D that dances to your music, countdown to midnight.">
+<script>if (/[?&]auto=/.test(location.search)) document.documentElement.className = 'auto';</script>
 <style>
+  .auto #start { display: none; }
   html, body { margin: 0; height: 100%; background: #05010a; overflow: hidden; color: #fff;
     font-family: ui-monospace, Menlo, Consolas, monospace; -webkit-user-select: none; user-select: none;
     touch-action: manipulation; }
@@ -39,7 +41,7 @@
 <canvas id="fx"></canvas>
 <div id="start" role="button" tabindex="0" aria-label="Start the intro with sound">
   <h1 data-t="PIERRE">PIERRE</h1>
-  <div class="sub">Silvester 2026 → 2027 · a birthday intro</div>
+  <div class="sub">birthday today · Silvester 2026 → 2027</div>
   <div class="cd" id="cd0">--:--:--</div>
   <div class="go">▶ start · put the music on</div>
   <div class="hint">allow the microphone: the visuals dance to whatever is playing in the room<br>
@@ -51,6 +53,7 @@
 // ------------------------------------------------------------------ settings
 // ?test=SECONDS  : midnight comes that many seconds after loading (try ?test=20)
 // ?part=N        : start at part N (1 tunnel field, 2 birthday, 3 countdown), skipping the intro
+// ?who=...&what=...: who is cooking right now (otherwise read from now.json next to this page)
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has('test') ? Math.max(0, parseFloat(Q.get('test')) || 0) : null;
 const START_PART = Math.max(0, Math.min(3, parseInt(Q.get('part') || '0', 10) || 0));
@@ -225,7 +228,7 @@ async function initMic() {
     analyser = actx.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.55;
     actx.createMediaStreamSource(stream).connect(analyser); // analysed only, never played back
     freqData = new Uint8Array(analyser.frequencyBinCount); micOk = true;
-    if (actx.state === 'suspended') await actx.resume();
+    if (actx.state === 'suspended') actx.resume().catch(() => {}); // never wait: without a tap the browser may hold it back (first touch resumes it)
   } catch (e) { micOk = false; micMsg = 'NO MICROPHONE · RUNNING ON ITS OWN PULSE'; }
 }
 const SPEC = 48; // spectrum bars, log spaced 40 Hz .. 14 kHz
@@ -487,6 +490,130 @@ function spectrum(y0, h, alpha) {
   fx.globalAlpha = 1; fx.globalCompositeOperation = 'source-over';
 }
 
+// ------------------------------------------------------------------ kitchen board
+// now.json next to this page says who is cooking: {"who": "Katha & Pierre", "what": "Salad"}.
+// Read every 30 s (cache busted), so an edit reaches every open screen without a reload.
+let kitchen = Q.get('who') ? { who: Q.get('who'), what: Q.get('what') || '' } : null, kitchenKey = kitchen ? JSON.stringify(kitchen) : '';
+async function pollKitchen() {
+  if (Q.get('who')) return;
+  try {
+    const r = await fetch('now.json?ts=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json(), key = JSON.stringify(j);
+    if (key === kitchenKey) return;
+    const first = !kitchenKey; kitchenKey = key; kitchen = j;
+    if (!first && running) announceKitchen(true);
+  } catch (e) { /* offline: keep what we have */ }
+}
+pollKitchen(); setInterval(pollKitchen, 30000);
+// The fast lane: a live ntfy.sh channel. Publish to it from a phone (the channel's web page, the
+// ntfy app, or curl -d "Katha & Pierre: Salad" ntfy.sh/<channel>) and every open screen shows it
+// within a second. "who: what" sets the kitchen, "-" clears it, "!text" shows any announcement.
+const LIVE = 'pierre27-563a295464';
+function liveMessage(text) {
+  text = String(text || '').trim();
+  if (!text) return;
+  if (text[0] === '!') { if (running) announce([text.slice(1).trim().toUpperCase()], 10, ['#ff2da0', '#29e7ff', '#ffffff']); return; }
+  const m = text.match(/^(.*?)\s*(?:\||:|·| - )\s*(.*)$/);
+  const next = text === '-' ? { who: '', what: '' } : m ? { who: m[1], what: m[2] } : { who: text, what: '' };
+  const key = JSON.stringify(next);
+  if (key === kitchenKey) return;
+  kitchenKey = key; kitchen = next;
+  if (running) announceKitchen(true);
+}
+let liveId = '';
+async function pollLive(first) { // the backstop for networks that block streams: new messages every 20 s
+  try {
+    const r = await fetch(`https://ntfy.sh/${LIVE}/json?poll=1&since=${liveId || '12h'}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const msgs = (await r.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.event === 'message');
+    if (!msgs.length) return;
+    liveId = msgs[msgs.length - 1].id;
+    if (first) { // on load: only the newest kitchen line, no old announcements
+      const k = msgs.filter((m) => !String(m.message).startsWith('!'));
+      if (k.length) liveMessage(k[k.length - 1].message);
+    } else msgs.forEach((m) => liveMessage(m.message));
+  } catch (e) { /* no live channel: now.json still works */ }
+}
+async function startLive() {
+  await pollLive(true);
+  setInterval(() => pollLive(false), 20000);
+  try { // the fast lane: a stream, a message arrives within a second
+    const es = new EventSource(`https://ntfy.sh/${LIVE}/sse`);
+    es.onmessage = (e) => {
+      try { const m = JSON.parse(e.data); if (m.event === 'message' && m.id !== liveId) { liveId = m.id; liveMessage(m.message); } } catch (x) { /* ignore */ }
+    };
+  } catch (e) { /* no EventSource: the 20 s poll carries it */ }
+}
+if (!Q.get('who')) startLive();
+
+// Self-update: every minute the page compares its own source with the published one and, when a new
+// version is out, reloads straight into the show (no start screen, no white flash).
+const AUTO = Q.has('auto');
+async function sourceHash() {
+  const r = await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) return null;
+  const txt = await r.text();
+  let h = 0; for (let i = 0; i < txt.length; i++) h = (h * 31 + txt.charCodeAt(i)) | 0;
+  return h;
+}
+let builtHash = null;
+async function checkVersion() {
+  try {
+    const h = await sourceHash();
+    if (h === null) return;
+    if (builtHash === null) { builtHash = h; return; }
+    if (h !== builtHash) {
+      const q = new URLSearchParams(location.search); q.set('auto', '1');
+      location.replace(location.pathname + '?' + q + location.hash);
+    }
+  } catch (e) { /* offline: try again later */ }
+}
+checkVersion(); setInterval(checkVersion, 60000);
+
+const kitchenWho = () => (kitchen && String(kitchen.who || '').trim() ? String(kitchen.who).trim().toUpperCase() : '');
+const kitchenWhat = () => (kitchen && String(kitchen.what || '').trim() ? String(kitchen.what).trim().toUpperCase() : '');
+
+// ------------------------------------------------------------------ banners: midnight reminders + kitchen news
+const banners = []; let banner = null;
+function announce(lines, dur, colors) {
+  if (banners.some((b) => b.lines[0] === lines[0])) return;
+  banners.push({ lines, dur, colors, t0: 0 });
+}
+function timeLeftText(ms) {
+  const mins = Math.max(1, Math.round(ms / 60000)), h = Math.floor(mins / 60), m = mins % 60;
+  const hs = h ? h + (h === 1 ? ' HOUR' : ' HOURS') : '', mstr = m ? m + (m === 1 ? ' MINUTE' : ' MINUTES') : '';
+  return [hs, mstr].filter(Boolean).join(' ');
+}
+function announceClock(ms) { announce([timeLeftText(ms), 'UNTIL 2027 · HAPPY BIRTHDAY ' + NAME], 9, ['#29e7ff', '#ff2da0', '#ffffff']); }
+function announceKitchen(update) {
+  if (!kitchenWho()) return;
+  announce([kitchenWho(), (update ? 'KITCHEN UPDATE · ' : 'NOW COOKING') + (kitchenWhat() ? (update ? '' : ' · ') + kitchenWhat() : '')], 8,
+    ['#ffd36e', '#ff2da0', '#ffffff']);
+}
+function drawBanner(t, beat) {
+  if (!banner && banners.length) { banner = banners.shift(); banner.t0 = t; flash = Math.max(flash, 0.35); }
+  if (!banner) return;
+  const p = (t - banner.t0) / banner.dur;
+  if (p >= 1) { banner = null; return; }
+  const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  const slide = (1 - ease((t - banner.t0) / 0.45)) - ease((t - banner.t0 - banner.dur + 0.45) / 0.45);
+  const unit = Math.min(fxc.width, fxc.height), y = fxc.height * 0.5, bandH = unit * 0.26;
+  fx.save();
+  fx.translate(fxc.width / 2 + slide * fxc.width * 1.1, y); fx.rotate(-0.05);
+  fx.globalCompositeOperation = 'source-over';
+  fx.fillStyle = 'rgba(5,1,12,0.72)'; fx.fillRect(-fxc.width, -bandH / 2, fxc.width * 2, bandH);
+  for (const [yy, c] of [[-bandH / 2, banner.colors[0]], [bandH / 2 - 4 * DPR, banner.colors[1]]]) { fx.fillStyle = c; fx.fillRect(-fxc.width, yy, fxc.width * 2, 4 * DPR); }
+  const s1 = fitSize(banner.lines[0], fxc.width * 0.88, unit * 0.11) * (1 + beat * 0.05);
+  chromaText(banner.lines[0], 0, -bandH * 0.12, s1, (2 + beat * 6) * DPR, 1, banner.colors);
+  if (banner.lines[1]) {
+    const s2 = fitSize(banner.lines[1], fxc.width * 0.88, unit * 0.045);
+    fx.font = `700 ${s2}px ui-monospace, Menlo, monospace`; fx.textAlign = 'center'; fx.textBaseline = 'middle';
+    fx.fillStyle = '#ffd36e'; fx.fillText(banner.lines[1], 0, bandH * 0.28);
+  }
+  fx.restore();
+}
+
 // ------------------------------------------------------------------ the show
 // Parts: 0 intro (once), then 1 field + scroller, 2 birthday, 3 countdown, round and round. A part
 // changes on a beat after 32 beats (at least 15 s, at most 30 s). Under 90 s to midnight it stays on
@@ -495,6 +622,7 @@ const INTRO = 16;
 let running = false, startT = 0, part = 0, partT = 0, partBeats = 0, seenBeat = 0, jump = false;
 let last = performance.now(), flash = 0, lastScene = -1, celebrate = untilMs() <= 0, celebrated = celebrate;
 let fpsAcc = 0, fpsN = 0, showText = true, lastSecond = null, launchAcc = 0, hue = 300, vt = 0;
+let reminderSlot = null, firstReminder = false, lastKitchen = -1e9;
 function frame(nowPerf) {
   const dt = Math.min(0.05, (nowPerf - last) / 1000); last = nowPerf;
   const t = nowPerf / 1000;
@@ -522,6 +650,13 @@ function frame(nowPerf) {
     celebrated = celebrate = true; flash = 1.3; explodeDots();
     for (let i = 0; i < 10; i++) setTimeout(() => launch(), i * 120);
   }
+  if (running && !celebrate && ms > 90000) { // a reminder every 5 minutes, every minute in the last five
+    const slot = ms > 330000 ? 'f' + Math.floor(ms / 300000) : 'm' + Math.floor(ms / 60000);
+    if (reminderSlot === null) reminderSlot = slot;
+    else if (slot !== reminderSlot) { reminderSlot = slot; announceClock(ms); }
+    if (!firstReminder && t - startT > INTRO + 2) { firstReminder = true; announceClock(ms); }
+  }
+  if (running && t - startT > INTRO + 11 && t - lastKitchen > 45) { lastKitchen = t; if (!banner && !banners.length) announceKitchen(false); }
   if (!celebrate && ms <= 10500 && ms > 0) { // the last ten seconds: a flash per second
     const s = Math.ceil(ms / 1000);
     if (s !== lastSecond) { lastSecond = s; if (s <= 10) flash = Math.max(flash, 0.3); }
@@ -583,7 +718,7 @@ function frame(nowPerf) {
       fx.fillStyle = 'rgba(255,255,255,0.75)'; fx.fillText('PROST NEUJAHR · BONNE ANNÉE · ALLES GUTE', cx, fxc.height * 0.89);
     } else if (sec === 'intro') {
       const q = Math.min(3, Math.floor(inPart / 4)), qp = (inPart % 4) / 4;
-      const lines = [['TOEB', 'PRESENTS'], ['A SILVESTER', 'PRODUCTION'], ['FOR', NAME], ['2026 → 2027', micOk ? 'TURN IT UP' : 'GET READY']][q];
+      const lines = [['TOEB', 'PRESENTS'], ['A SILVESTER', 'PRODUCTION'], ['BIRTHDAY TODAY', NAME], ['2026 → 2027', micOk ? 'TURN IT UP' : 'GET READY']][q];
       const a = Math.min(1, qp * 5) * Math.min(1, (1 - qp) * 5);
       const s1 = fitSize(lines[0], fxc.width * 0.85, unit * 0.12);
       chromaText(lines[0], cx, fxc.height * 0.4, s1, off, a);
@@ -608,30 +743,42 @@ function frame(nowPerf) {
         fx.fillStyle = 'rgba(255,255,255,0.8)'; fx.fillText(`UNTIL 2027 · HAPPY BIRTHDAY ${NAME}`, cx, fxc.height * 0.85);
       }
     }
-    // small HUD: countdown, tempo it hears, microphone state
+    // small HUD: countdown, tempo it hears, who is cooking, microphone state; the birthday on top
     if (!celebrate && !(sec === 'count' && ms <= 10500)) {
       fx.font = `700 ${Math.round(12 * DPR)}px ui-monospace, Menlo, monospace`; fx.textAlign = 'left'; fx.textBaseline = 'top';
       fx.fillStyle = 'rgba(255,255,255,0.7)';
       fx.fillText('→2027 ' + clockText(ms) + (bpmText() ? '  · ' + bpmText() : ''), 12 * DPR, 12 * DPR);
-      if (micMsg) { fx.fillStyle = 'rgba(255,210,110,0.8)'; fx.fillText(micMsg, 12 * DPR, 30 * DPR); }
+      let y = 30 * DPR;
+      if (kitchenWho()) { fx.fillStyle = 'rgba(255,211,110,0.9)'; fx.fillText('KITCHEN: ' + kitchenWho() + (kitchenWhat() ? ' · ' + kitchenWhat() : ''), 12 * DPR, y); y += 18 * DPR; }
+      if (micMsg) { fx.fillStyle = 'rgba(255,210,110,0.6)'; fx.fillText(micMsg, 12 * DPR, y); y += 18 * DPR; }
+      if (micOk && actx && actx.state !== 'running') { fx.fillStyle = 'rgba(255,45,160,0.9)'; fx.fillText('TAP ONCE TO LISTEN TO THE MUSIC AGAIN', 12 * DPR, y); }
+      if (sec !== 'bday') {
+        const msg = `★ ${NAME}'S BIRTHDAY TODAY ★`;
+        fx.font = `900 ${Math.round(Math.max(13 * DPR, unit * 0.028))}px ${FONT}`; fx.textAlign = 'right';
+        fx.fillStyle = `hsl(${(hue * 2) % 360},100%,70%)`; fx.fillText(msg, fxc.width - 12 * DPR, 12 * DPR);
+      }
     }
   }
+  if (showText && !(sec === 'count' && ms <= 10500 && ms > 0)) drawBanner(t, beat);
   requestAnimationFrame(frame);
 }
 
 // ------------------------------------------------------------------ start + keys
 const startEl = document.getElementById('start');
+let starting = false;
 async function start() {
-  if (running) return;
+  if (running || starting) return;
+  starting = true;
   startEl.style.pointerEvents = 'none';
   await initMic(); // asks for the microphone (inside the tap, as browsers require)
   running = true; clearInterval(splashTimer);
   startT = partT = performance.now() / 1000;
-  part = START_PART; if (part) partT -= 0.01;
+  part = AUTO && !START_PART ? 1 : START_PART; if (part) partT -= 0.01;
   startEl.style.transition = 'opacity .6s'; startEl.style.opacity = '0';
   setTimeout(() => startEl.remove(), 650);
-  flash = 1;
+  flash = AUTO ? 0 : 1;
 }
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => { if (actx && actx.state === 'suspended') actx.resume(); }, { passive: true });
 startEl.addEventListener('click', start);
 startEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); start(); } });
 function fullscreen() {
@@ -648,6 +795,7 @@ addEventListener('keydown', (e) => {
 addEventListener('dblclick', () => running && fullscreen());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && actx && actx.state === 'suspended') actx.resume(); });
 requestAnimationFrame(frame);
+if (AUTO) start(); // a self-update reload: straight back into the show
 </script>
 </body>
 </html>
