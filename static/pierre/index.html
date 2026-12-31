@@ -494,8 +494,9 @@ function spectrum(y0, h, alpha) {
 // now.json next to this page says who is cooking: {"who": "Katha & Pierre", "what": "Salad"}.
 // Read every 30 s (cache busted), so an edit reaches every open screen without a reload.
 let kitchen = Q.get('who') ? { who: Q.get('who'), what: Q.get('what') || '' } : null, kitchenKey = kitchen ? JSON.stringify(kitchen) : '';
+let liveSeen = false; // once the live channel has said who is cooking, it wins over now.json
 async function pollKitchen() {
-  if (Q.get('who')) return;
+  if (Q.get('who') || liveSeen) return;
   try {
     const r = await fetch('now.json?ts=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return;
@@ -516,6 +517,7 @@ function liveMessage(text) {
   if (text[0] === '!') { if (running) announce([text.slice(1).trim().toUpperCase()], 10, ['#ff2da0', '#29e7ff', '#ffffff']); return; }
   const m = text.match(/^(.*?)\s*(?:\||:|·| - )\s*(.*)$/);
   const next = text === '-' ? { who: '', what: '' } : m ? { who: m[1], what: m[2] } : { who: text, what: '' };
+  liveSeen = true;
   const key = JSON.stringify(next);
   if (key === kitchenKey) return;
   kitchenKey = key; kitchen = next;
