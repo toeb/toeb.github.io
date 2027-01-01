@@ -63,7 +63,7 @@ const untilMs = () => TARGET - Date.now();
 const NAME = 'PIERRE';
 
 function clockText(ms) {
-  if (ms <= 0) return 'HAPPY 2027';
+  if (ms <= 0) return 'FROHES NEUES';
   const s = Math.floor(ms / 1000), d = Math.floor(s / 86400);
   const hh = String(Math.floor(s / 3600) % 24).padStart(2, '0');
   const mm = String(Math.floor(s / 60) % 60).padStart(2, '0');
@@ -71,8 +71,9 @@ function clockText(ms) {
   return (d ? d + 'D ' : '') + hh + ':' + mm + ':' + ss;
 }
 const cd0 = document.getElementById('cd0');
-const splashTimer = setInterval(() => { cd0.textContent = untilMs() > 0 ? '→ 2027 in ' + clockText(untilMs()) : 'HAPPY 2027'; }, 250);
-cd0.textContent = '→ 2027 in ' + clockText(untilMs());
+const splashTimer = setInterval(() => { cd0.textContent = untilMs() > 0 ? '→ 2027 in ' + clockText(untilMs()) : 'Frohes Neues 2027'; }, 250);
+cd0.textContent = untilMs() > 0 ? '→ 2027 in ' + clockText(untilMs()) : 'Frohes Neues 2027';
+if (untilMs() <= 0) { document.querySelector('#start .eyebrow').textContent = 'Frohes Neues'; document.querySelector('#start h1').textContent = '2027'; }
 
 // ------------------------------------------------------------------ canvases
 const glc = document.getElementById('gl'), fxc = document.getElementById('fx');
@@ -332,7 +333,7 @@ function textShape(str) {
 }
 function buildShapes() {
   SHAPES.sphere = sphere(); SHAPES.torus = torus(); SHAPES.heart = heart();
-  SHAPES.name = textShape(NAME); SHAPES.year = textShape('2027'); SHAPES.hbd = textShape('HBD!');
+  SHAPES.name = textShape(NAME); SHAPES.year = textShape('2027'); SHAPES.hbd = textShape('HBD!'); SHAPES.frohes = textShape('FROHES'); SHAPES.neues = textShape('NEUES');
   P.set(SHAPES.sphere); for (let i = 0; i < P.length; i++) P[i] *= 4;
 }
 buildShapes();
@@ -689,7 +690,7 @@ function frame(nowPerf) {
   const off = (2 + beat * 8) * DPR;
   // dots
   let target = null, dotAlpha = 0;
-  if (celebrate) { target = Math.floor(t / 6) % 2 ? SHAPES.name : SHAPES.year; dotAlpha = 1; }
+  if (celebrate) { target = [SHAPES.frohes, SHAPES.neues, SHAPES.year][Math.floor(t / 5) % 3]; dotAlpha = 1; }
   else if (sec === 'main') { const q = Math.floor(inPart / 7.5) % 4; target = [SHAPES.sphere, SHAPES.torus, SHAPES.name, SHAPES.hbd][q]; dotAlpha = 1; }
   else if (sec === 'bday') { target = SHAPES.heart; dotAlpha = 0.85; }
   else if (sec === 'count') { const q = Math.floor(inPart / 8) % 3; target = ms < 90000 || q === 0 ? SHAPES.year : q === 1 ? SHAPES.name : SHAPES.torus; dotAlpha = 1; }
@@ -710,13 +711,13 @@ function frame(nowPerf) {
   if (showText) {
     if (celebrate) {
       const pulse = 1 + beat * 0.07;
-      const s1 = fitSize('HAPPY NEW YEAR', fxc.width * 0.9, unit * 0.13) * pulse;
-      chromaText('HAPPY NEW YEAR', cx, fxc.height * 0.16, s1, off);
+      const s1 = fitSize('FROHES NEUES', fxc.width * 0.9, unit * 0.13) * pulse;
+      chromaText('FROHES NEUES', cx, fxc.height * 0.16, s1, off);
       const s2 = fitSize('2027', fxc.width * 0.6, unit * 0.2) * pulse;
       chromaText('2027', cx, fxc.height * 0.3, s2, off, 1, [GOLD, GOLD, CHAMPAGNE]);
-      bounceText(`HAPPY BIRTHDAY ${NAME}!`, fxc.height * 0.8, unit * 0.085, t, t - lastBeat, 1);
+      bounceText('FROHES NEUES!', fxc.height * 0.8, unit * 0.085, t, t - lastBeat, 1);
       fx.font = `500 ${Math.round(unit * 0.03)}px ${FONT}`; fx.textAlign = 'center';
-      fx.fillStyle = 'rgba(255,255,255,0.75)'; fx.fillText('PROST NEUJAHR · BONNE ANNÉE · ALLES GUTE', cx, fxc.height * 0.89);
+      fx.fillStyle = 'rgba(255,255,255,0.75)'; fx.fillText('FROHES NEUES 2027', cx, fxc.height * 0.89);
     } else if (sec === 'intro') {
       const q = Math.min(3, Math.floor(inPart / 4)), qp = (inPart % 4) / 4;
       const lines = [['TOEB', 'PRESENTS'], ['A SILVESTER', 'PRODUCTION'], ['BIRTHDAY TODAY', NAME], ['2026 → 2027', micOk ? 'TURN IT UP' : 'GET READY']][q];
